@@ -32,6 +32,12 @@ def get_df(tree, *indexes):
 
 
 def get_df_branches(tree, branches, step_size='1000 MB'):
+    # Also read C#_time_offset_applied of the requested channels, if the tree has them: the scope time offsets that
+    # AnalyseTreePicosec has already added to the pulse times. get_rel_time_offsets needs them to not correct twice.
+    tree_branches = set(tree.keys())
+    offset_branches = [f'{ch}_time_offset_applied' for ch in ['C1', 'C2', 'C3', 'C4'] if any(f'_{ch}' in b for b in branches)]
+    branches = list(branches) + [b for b in offset_branches if b in tree_branches and b not in branches]
+
     dfs = []
     for df, report in tree.iterate(branches, step_size=step_size, library='pd', report = True):
         print(report)
@@ -97,9 +103,12 @@ def find_run_pool_file(search_dir, run_num, pool_num, flag=None):
 def get_rel_time_offsets(df, root_path, run_num, pool_num, mcp_channel, mm_channel):
     """
     Get the relative time offsets for the given run and pool number between the mcp and mm.
+    In the trees with the C#_time_offset_applied branches AnalyseTreePicosec has already corrected the pulse times, so
+    rel_time_offset is 0 and root_path is not opened. For older trees the offsets are read from the
+    oscilloscope_time_offsets file.
     Args:
         df:
-        root_path:
+        root_path: oscilloscope_time_offsets file, needed only for trees without the C#_time_offset_applied branches
         run_num:
         pool_num:
         mcp_channel:
@@ -108,6 +117,16 @@ def get_rel_time_offsets(df, root_path, run_num, pool_num, mcp_channel, mm_chann
     Returns:
 
     """
+    mcp_col, mm_col = f'{mcp_channel}_time_offset_applied', f'{mm_channel}_time_offset_applied'
+    if mcp_col in df.columns and mm_col in df.columns:
+        corrected = df[mcp_col].notna() & df[mm_col].notna()
+        if corrected.all():
+            print(f'The times of {mcp_channel} and {mm_channel} are already corrected in the tree: rel_time_offset = 0')
+            return df.assign(rel_time_offset=0.0)
+        if corrected.any():
+            raise ValueError(f'Only some events have corrected times for {mcp_channel} and {mm_channel}!')
+
+    print(f'Using the time offsets from {root_path}')
     # Open the ROOT file and get the tree
     with uproot.open(root_path) as root_file:
         tree = root_file[f'Run{run_num}_Pool{pool_num}']
